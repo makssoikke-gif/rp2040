@@ -1,3 +1,4 @@
+
 name: Build TouchOS
 
 on:
@@ -9,37 +10,68 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install tools
+      - name: Install build tools
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake gcc-arm-none-eabi libnewlib-arm-none-eabi build-essential unzip
 
-      - name: Extract project
+      - name: Extract TouchOS source
         run: |
-          ZIP=$(find . -maxdepth 1 -name "*.zip" | head -n 1)
+          ZIP=$(find . -maxdepth 1 -type f -name "*.zip" | head -n 1)
+          if [ -z "$ZIP" ]; then
+            echo "ERROR: TouchOS ZIP not found"
+            exit 1
+          fi
           unzip -q "$ZIP" -d extracted
+          PROJECT_DIR=$(find extracted -name CMakeLists.txt -type f | head -n 1 | xargs dirname)
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Project directory: $PROJECT_DIR"
 
       - name: Install Pico SDK
         run: |
-          git clone --depth 1 --branch 2.1.1 https://github.com/raspberrypi/pico-sdk "$HOME/pico-sdk"
+          git clone --depth 1 --branch 2.1.1 --recurse-submodules https://github.com/raspberrypi/pico-sdk "$HOME/pico-sdk"
 
-      - name: Mirror display
+      - name: Fix display and touch orientation
         run: |
-          cd extracted/rp2040-touch-os
-          python3 -c "from pathlib import Path; p=Path('src/board.h'); s=p.read_text(); s=s.replace('#define LCD_MADCTL     0x08', '#define LCD_MADCTL     0x48'); p.write_text(s)"
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          import re
 
-      - name: Build UF2
+          root = Path(os.environ["PROJECT_DIR"])
+          board = root / "src" / "board.h"
+          text = board.read_text()
+
+          replacements = {
+              r"(#define LCD_MADCTL\s+)0x08": r"\g<1>0x48",
+              r"(#define TOUCH_SWAP_XY\s+)0": r"\g<1>1",
+              r"(#define TOUCH_FLIP_X\s+)0": r"\g<1>0",
+              r"(#define TOUCH_FLIP_Y\s+)0": r"\g<1>1",
+          }
+
+          for pattern, replacement in replacements.items():
+              text, count = re.subn(pattern, replacement, text, count=1)
+              if count != 1:
+                  raise RuntimeError(f"Could not apply orientation fix: {pattern}")
+
+          board.write_text(text)
+          print("Display mirroring and touch rotation applied.")
+          PY
+
+      - name: Build firmware
         run: |
-          cd extracted/rp2040-touch-os
+          cd "$PROJECT_DIR"
           export PICO_SDK_PATH="$HOME/pico-sdk"
           cmake -B build-fw -S .
           cmake --build build-fw -j2
+          arm-none-eabi-size build-fw/touchos.elf
 
-      - name: Upload firmware
+      - name: Upload UF2
         uses: actions/upload-artifact@v4
         with:
           name: TouchOS-UF2
-          path: extracted/rp2040-touch-os/build-fw/touchos.uf2
+          path: ${{ env.PROJECT_DIR }}/build-fw/touchos.uf2
+
