@@ -51,14 +51,15 @@ jobs:
               raise RuntimeError("Could not set LCD_MADCTL")
 
           replacements = {
+              # Touch: 90° clockwise  (x,y) -> (y, H-1-x)
               r"(#define TOUCH_SWAP_XY\s+)\d+": r"\g<1>1",
               r"(#define TOUCH_FLIP_X\s+)\d+": r"\g<1>0",
               r"(#define TOUCH_FLIP_Y\s+)\d+": r"\g<1>1",
-              # IMU: rotate readings 90° clockwise relative to display
-              # (x, y) -> (y, -x)  ==  SWAP_XY + SIGN_Y = -1
+              # IMU: 90° CW + invert both axes
+              # (x, y) -> (-y, x)  ==  SWAP_XY + SIGN_X=-1, SIGN_Y=+1
               r"(#define IMU_SWAP_XY\s+)\d+": r"\g<1>1",
-              r"(#define IMU_SIGN_X\s+)\([^)]+\)": r"\g<1>(+1.0f)",
-              r"(#define IMU_SIGN_Y\s+)\([^)]+\)": r"\g<1>(-1.0f)",
+              r"(#define IMU_SIGN_X\s+)\([^)]+\)": r"\g<1>(-1.0f)",
+              r"(#define IMU_SIGN_Y\s+)\([^)]+\)": r"\g<1>(+1.0f)",
           }
 
           for pattern, replacement in replacements.items():
@@ -67,7 +68,7 @@ jobs:
                   raise RuntimeError(f"Could not apply orientation fix: {pattern}")
 
           board.write_text(text)
-          print("Display, touch and IMU (90° CW) orientation applied.")
+          print("Display, touch (90° CW) and IMU (90° CW + both axes inverted) orientation applied.")
           PY
 
       - name: Build firmware
